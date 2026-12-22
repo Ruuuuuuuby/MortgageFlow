@@ -1,0 +1,6 @@
+@MortgageFlow.LoanService_HostAddress = http://localhost:5045
+
+GET {{MortgageFlow.LoanService_HostAddress}}/weatherforecast/
+Accept: application/json
+
+###

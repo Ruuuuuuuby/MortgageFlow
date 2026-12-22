@@ -30,6 +30,27 @@ services:
       retries: 10
       start_period: 60s
 
+  loan-service:
+    build:
+      context: ./services/MortgageFlow.LoanService
+      dockerfile: Dockerfile
+
+    container_name: mortgageflow-loan-service
+
+    environment:
+      ASPNETCORE_ENVIRONMENT: Development
+      ASPNETCORE_HTTP_PORTS: 8080
+
+    ports:
+      - "127.0.0.1:5001:8080"
+
+    networks:
+      - mortgageflow-network
+
+    depends_on:
+      sqlserver:
+        condition: service_healthy
+
 volumes:
   sql-data:
 
