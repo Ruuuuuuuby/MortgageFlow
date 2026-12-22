@@ -61,5 +61,5 @@ public sealed class MockLoansController(MockExternalState state, ILogger<MockLoa
         return Ok(state.GetDocuments(externalLoanId));
     }
 
-    private static ExternalLoanResponse Map(MockLoan loan) => new(loan.ExternalLoanId, loan.LoanNumber, loan.Status, loan.UpdatedAtUtc);
+    private static ExternalLoanResponse Map(MockLoan loan) => new(loan.ExternalLoanId, loan.LoanNumber, loan.Status, loan.UpdatedAtUtc, loan.AggregateVersion);
 }

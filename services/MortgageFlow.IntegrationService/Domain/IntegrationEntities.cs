@@ -19,6 +19,7 @@ public sealed class IntegrationJob
     public DateTime? CompletedAt { get; set; }
     public byte[] RowVersion { get; set; } = [];
     public string CorrelationId { get; set; } = string.Empty;
+    public long? AggregateVersion { get; set; }
     public ICollection<IntegrationAttempt> Attempts { get; set; } = new List<IntegrationAttempt>();
 }
 
@@ -40,6 +41,7 @@ public sealed class ExternalLoanMapping
     public long Id { get; set; }
     public int InternalLoanId { get; set; }
     public string ExternalLoanId { get; set; } = string.Empty;
+    public long? LastSyncedVersion { get; set; }
     public DateTime CreatedAt { get; set; } = DateTime.UtcNow;
     public DateTime UpdatedAt { get; set; } = DateTime.UtcNow;
 }

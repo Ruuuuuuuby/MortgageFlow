@@ -11,6 +11,18 @@ var connectionString = builder.Configuration.GetConnectionString("LoanDb")
     ?? throw new InvalidOperationException("ConnectionStrings:LoanDb must be configured through environment variables or appsettings.");
 builder.Services.AddDbContext<LoanDbContext>(options => options.UseSqlServer(connectionString));
 builder.Services.AddScoped<ILoanService, LoanService>();
+builder.Services.AddHttpContextAccessor();
+builder.Services.AddSingleton<IOutboxMessageFactory, OutboxMessageFactory>();
+builder.Services.Configure<OutboxDispatcherOptions>(builder.Configuration.GetSection("Outbox"));
+builder.Services.AddScoped<OutboxStore>();
+builder.Services.AddSingleton<OutboxRetryPolicy>();
+builder.Services.AddHttpClient<IIntegrationEventClient, IntegrationEventClient>(client =>
+{
+    client.BaseAddress = new Uri(builder.Configuration["IntegrationService:BaseUrl"] ?? "http://integration-service:8080");
+    client.Timeout = TimeSpan.FromSeconds(10);
+});
+builder.Services.AddScoped<OutboxDispatchProcessor>();
+builder.Services.AddHostedService<OutboxDispatcher>();
 builder.Services.AddHttpClient<ILoanValidationClient, LoanValidationClient>(client =>
 {
     client.BaseAddress = new Uri(builder.Configuration["ValidationService:BaseUrl"] ?? "http://validation-service:8080");

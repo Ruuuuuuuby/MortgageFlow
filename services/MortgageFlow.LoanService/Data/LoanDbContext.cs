@@ -10,6 +10,7 @@ public sealed class LoanDbContext(DbContextOptions<LoanDbContext> options) : DbC
     public DbSet<LoanStatus> LoanStatuses => Set<LoanStatus>();
     public DbSet<LoanStatusHistory> LoanStatusHistories => Set<LoanStatusHistory>();
     public DbSet<AuditLog> AuditLogs => Set<AuditLog>();
+    public DbSet<OutboxMessage> OutboxMessages => Set<OutboxMessage>();
 
     protected override void OnModelCreating(ModelBuilder model)
     {
@@ -48,6 +49,22 @@ public sealed class LoanDbContext(DbContextOptions<LoanDbContext> options) : DbC
             e.ToTable("AuditLogs"); e.HasKey(x => x.Id); e.Property(x => x.Action).HasMaxLength(80).IsRequired(); e.Property(x => x.Details).HasMaxLength(1000);
             e.HasIndex(x => new { x.LoanId, x.OccurredAtUtc });
             e.HasOne(x => x.Loan).WithMany(x => x.AuditLogs).HasForeignKey(x => x.LoanId).OnDelete(DeleteBehavior.SetNull);
+        });
+        model.Entity<OutboxMessage>(e =>
+        {
+            e.ToTable("OutboxMessages"); e.HasKey(x => x.Id);
+            e.Property(x => x.EventId).IsRequired(); e.HasIndex(x => x.EventId).IsUnique();
+            e.Property(x => x.EventType).HasMaxLength(60).IsRequired();
+            e.Property(x => x.Payload).HasColumnType("nvarchar(max)").IsRequired();
+            e.Property(x => x.Status).HasConversion<string>().HasMaxLength(24).IsRequired();
+            e.Property(x => x.LastError).HasMaxLength(500);
+            e.Property(x => x.CorrelationId).HasMaxLength(80).IsRequired();
+            e.Property(x => x.LeaseOwner).HasMaxLength(100);
+            e.Property(x => x.ClaimToken).IsRequired(false);
+            e.Property(x => x.RowVersion).IsRowVersion();
+            e.HasIndex(x => new { x.Status, x.NextRetryAt, x.CreatedAt });
+            e.HasIndex(x => new { x.Status, x.LeaseExpiresAt });
+            e.HasIndex(x => new { x.AggregateId, x.AggregateVersion }).IsUnique();
         });
     }
 }

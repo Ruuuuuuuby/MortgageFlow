@@ -43,6 +43,7 @@ services:
       Database__ApplyMigrationsOnStartup: "true"
       ConnectionStrings__LoanDb: "Server=sqlserver,1433;Database=LoanDb;User Id=sa;Password=${MSSQL_SA_PASSWORD:?Database password required};Encrypt=False;TrustServerCertificate=True"
       ValidationService__BaseUrl: http://validation-service:8080
+      IntegrationService__BaseUrl: http://integration-service:8080
 
     ports:
       - "127.0.0.1:5001:8080"
@@ -68,6 +69,26 @@ services:
       - "127.0.0.1:5002:8080"
     networks:
       - mortgageflow-network
+
+  api-gateway:
+    build:
+      context: ./services/MortgageFlow.ApiGateway
+      dockerfile: Dockerfile
+    container_name: mortgageflow-api-gateway
+    environment:
+      ASPNETCORE_ENVIRONMENT: Production
+      ASPNETCORE_HTTP_PORTS: 8080
+    ports:
+      - "127.0.0.1:5000:8080"
+    networks:
+      - mortgageflow-network
+    depends_on:
+      loan-service:
+        condition: service_started
+      validation-service:
+        condition: service_started
+      integration-service:
+        condition: service_started
 
   integration-service:
     build:

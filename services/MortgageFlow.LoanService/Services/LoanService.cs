@@ -5,7 +5,7 @@ using MortgageFlow.LoanService.Domain;
 
 namespace MortgageFlow.LoanService.Services;
 
-public sealed class LoanService(LoanDbContext db) : ILoanService
+public sealed class LoanService(LoanDbContext db, IOutboxMessageFactory outboxFactory, IHttpContextAccessor httpContextAccessor) : ILoanService
 {
     private static LoanResponse Map(Loan x) => new(x.Id, x.LoanNumber, x.BorrowerId, $"{x.Borrower.FirstName} {x.Borrower.LastName}", x.Borrower.Email, x.LoanStatusId, x.LoanStatus.Name, x.Principal, x.InterestRate, x.TermMonths, x.PropertyAddress, x.CreatedAtUtc, x.UpdatedAtUtc, Convert.ToBase64String(x.RowVersion));
 
@@ -26,6 +26,8 @@ public sealed class LoanService(LoanDbContext db) : ILoanService
         db.Loans.Add(loan);
         db.LoanStatusHistories.Add(new LoanStatusHistory { Loan = loan, LoanStatusId = 1, ChangedAtUtc = now });
         db.AuditLogs.Add(new AuditLog { Loan = loan, Action = "Created", Details = "Loan created with Pending status.", OccurredAtUtc = now });
+        await db.SaveChangesAsync(ct);
+        db.OutboxMessages.Add(outboxFactory.Create("LoanCreated", loan.Id, LoanVersion.FromRowVersion(loan.RowVersion), CorrelationId()));
         await db.SaveChangesAsync(ct);
         await tx.CommitAsync(ct);
         return Map(loan);
@@ -60,12 +62,18 @@ public sealed class LoanService(LoanDbContext db) : ILoanService
 
         var loan = await db.Loans.Include(x => x.Borrower).Include(x => x.LoanStatus).SingleOrDefaultAsync(x => x.Id == id, ct);
         if (loan is null) return null;
+        if (!expected.SequenceEqual(loan.RowVersion)) throw new DbUpdateConcurrencyException("Loan was changed after the supplied RowVersion was read.");
+        var propertyAddress = r.PropertyAddress.Trim();
+        var changed = loan.Principal != r.Principal || loan.InterestRate != r.InterestRate || loan.TermMonths != r.TermMonths || loan.PropertyAddress != propertyAddress || loan.LoanStatusId != r.LoanStatusId;
+        if (!changed) return Map(loan);
         await using var tx = await db.Database.BeginTransactionAsync(ct);
         db.Entry(loan).Property(x => x.RowVersion).OriginalValue = expected;
         var previousStatus = loan.LoanStatusId;
-        loan.Principal = r.Principal; loan.InterestRate = r.InterestRate; loan.TermMonths = r.TermMonths; loan.PropertyAddress = r.PropertyAddress.Trim(); loan.LoanStatusId = r.LoanStatusId; loan.UpdatedAtUtc = DateTime.UtcNow;
+        loan.Principal = r.Principal; loan.InterestRate = r.InterestRate; loan.TermMonths = r.TermMonths; loan.PropertyAddress = propertyAddress; loan.LoanStatusId = r.LoanStatusId; loan.UpdatedAtUtc = DateTime.UtcNow;
         if (previousStatus != r.LoanStatusId) db.LoanStatusHistories.Add(new LoanStatusHistory { LoanId = id, LoanStatusId = r.LoanStatusId, ChangedAtUtc = DateTime.UtcNow });
         db.AuditLogs.Add(new AuditLog { LoanId = id, Action = "Updated", Details = $"Status changed from {previousStatus} to {r.LoanStatusId}.", OccurredAtUtc = DateTime.UtcNow });
+        await db.SaveChangesAsync(ct);
+        db.OutboxMessages.Add(outboxFactory.Create("LoanUpdated", loan.Id, LoanVersion.FromRowVersion(loan.RowVersion), CorrelationId()));
         await db.SaveChangesAsync(ct);
         await tx.CommitAsync(ct);
         await db.Entry(loan).Reference(x => x.LoanStatus).LoadAsync(ct);
@@ -92,5 +100,11 @@ public sealed class LoanService(LoanDbContext db) : ILoanService
     {
         var grouped = await db.Loans.AsNoTracking().GroupBy(x => x.LoanStatusId).Select(g => new { StatusId = g.Key, Count = g.Count(), Principal = g.Sum(x => x.Principal) }).ToListAsync(ct);
         return new LoanStatisticsResponse(grouped.Sum(x => x.Count), grouped.Sum(x => x.Principal), grouped.Where(x => x.StatusId == 1).Sum(x => x.Count), grouped.Where(x => x.StatusId == 2).Sum(x => x.Count), grouped.Where(x => x.StatusId == 3).Sum(x => x.Count), grouped.Where(x => x.StatusId == 4).Sum(x => x.Count));
+    }
+
+    private string CorrelationId()
+    {
+        var supplied = httpContextAccessor.HttpContext?.Request.Headers["X-Correlation-ID"].ToString();
+        return Guid.TryParse(supplied, out var id) ? id.ToString("D") : Guid.NewGuid().ToString("D");
     }
 }

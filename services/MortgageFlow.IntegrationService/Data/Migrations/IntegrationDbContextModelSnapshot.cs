@@ -41,6 +41,9 @@ namespace MortgageFlow.IntegrationService.Data.Migrations
                     b.Property<int>("InternalLoanId")
                         .HasColumnType("int");
 
+                    b.Property<long?>("LastSyncedVersion")
+                        .HasColumnType("bigint");
+
                     b.Property<DateTime>("UpdatedAt")
                         .HasColumnType("datetime2");
 
@@ -104,6 +107,9 @@ namespace MortgageFlow.IntegrationService.Data.Migrations
 
                     SqlServerPropertyBuilderExtensions.UseIdentityColumn(b.Property<long>("Id"));
 
+                    b.Property<long?>("AggregateVersion")
+                        .HasColumnType("bigint");
+
                     b.Property<int>("AttemptCount")
                         .HasColumnType("int");
 
@@ -164,6 +170,8 @@ namespace MortgageFlow.IntegrationService.Data.Migrations
 
                     b.HasIndex("IdempotencyKey")
                         .IsUnique();
+
+                    b.HasIndex("LoanId", "AggregateVersion");
 
                     b.HasIndex("LoanId", "CreatedAt");
 

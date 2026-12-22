@@ -22,7 +22,14 @@ public sealed class IntegrationsController(IntegrationDbContext db, IntegrationJ
         if (rawKey.ToString().Length > 200) { ModelState.AddModelError("Idempotency-Key", "Idempotency-Key cannot exceed 200 characters."); return ValidationProblem(ModelState); }
         var correlation = Request.Headers.TryGetValue("X-Correlation-ID", out var correlationHeader) && Guid.TryParse(correlationHeader.ToString(), out var suppliedCorrelation)
             ? suppliedCorrelation.ToString("D") : Guid.NewGuid().ToString("D");
-        var result = await store.CreateOrGetAsync(loanId, $"Loan {loanId}", rawKey.ToString(), correlation, ct);
+        long? aggregateVersion = null;
+        if (Request.Headers.TryGetValue("X-Aggregate-Version", out var rawVersion))
+        {
+            if (!long.TryParse(rawVersion, System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture, out var parsedVersion) || parsedVersion <= 0)
+            { ModelState.AddModelError("X-Aggregate-Version", "Aggregate version must be a positive SQL rowversion integer."); return ValidationProblem(ModelState); }
+            aggregateVersion = parsedVersion;
+        }
+        var result = await store.CreateOrGetAsync(loanId, $"Loan {loanId}", rawKey.ToString(), correlation, ct, aggregateVersion);
         return AcceptedAtAction(nameof(GetJob), new { id = result.Job.Id }, ToResponse(result.Job));
     }
 
@@ -74,7 +81,7 @@ public sealed class IntegrationsController(IntegrationDbContext db, IntegrationJ
     public async Task<ActionResult<ExternalLoanMappingResponse>> Mapping(int loanId, CancellationToken ct)
     {
         var mapping = await db.ExternalLoanMappings.AsNoTracking().SingleOrDefaultAsync(x => x.InternalLoanId == loanId, ct);
-        return mapping is null ? NotFound() : Ok(new ExternalLoanMappingResponse(mapping.InternalLoanId, mapping.ExternalLoanId, mapping.CreatedAt, mapping.UpdatedAt));
+        return mapping is null ? NotFound() : Ok(new ExternalLoanMappingResponse(mapping.InternalLoanId, mapping.ExternalLoanId, mapping.LastSyncedVersion, mapping.CreatedAt, mapping.UpdatedAt));
     }
 
     [HttpGet("statistics")]
@@ -91,5 +98,5 @@ public sealed class IntegrationsController(IntegrationDbContext db, IntegrationJ
         return exists ? Conflict(new ProblemDetails { Status = 409, Title = "Job is not eligible for retry", Detail = "Only dead-lettered jobs can be manually retried." }) : NotFound();
     }
 
-    internal static IntegrationJobResponse ToResponse(IntegrationJob x) => new(x.Id, x.LoanId, x.LoanNumber, x.OperationType, x.Status, x.AttemptCount, x.MaxAttempts, x.NextRetryAt, x.LastError, x.CreatedAt, x.UpdatedAt, x.CompletedAt, x.CorrelationId);
+    internal static IntegrationJobResponse ToResponse(IntegrationJob x) => new(x.Id, x.LoanId, x.LoanNumber, x.OperationType, x.Status, x.AttemptCount, x.MaxAttempts, x.NextRetryAt, x.LastError, x.CreatedAt, x.UpdatedAt, x.CompletedAt, x.CorrelationId, x.AggregateVersion);
 }

@@ -2,6 +2,7 @@ using MortgageFlow.IntegrationService.Clients;
 using MortgageFlow.IntegrationService.Contracts;
 using MortgageFlow.IntegrationService.Domain;
 using Microsoft.Extensions.Options;
+using System.Buffers.Binary;
 
 namespace MortgageFlow.IntegrationService.Services;
 
@@ -18,20 +19,29 @@ public sealed class IntegrationJobProcessor(IntegrationJobStore store, ILoanServ
         {
             var loan = await loanService.GetLoanAsync(job.LoanId, job.CorrelationId, cancellationToken);
             job.LoanNumber = loan.LoanNumber;
-            var externalRequest = MapLoan(loan);
+            var version = GetAggregateVersion(loan.RowVersion);
+            if (job.AggregateVersion is { } eventVersion && version < eventVersion)
+                throw new IntegrationFailureException("Loan Service snapshot is behind the outbox event version.", 503);
             var mapping = await store.FindMappingAsync(job.LoanId, cancellationToken);
+            if (mapping?.LastSyncedVersion is { } syncedVersion && syncedVersion >= version)
+            {
+                await store.CompleteAsync(job, 200, cancellationToken);
+                logger.LogInformation("Integration job {JobId} was already superseded by aggregate version {AggregateVersion}", job.Id, syncedVersion);
+                return true;
+            }
+            var externalRequest = MapLoan(loan, version);
             ExternalLoanResponse external;
             if (mapping is null)
             {
                 // Stable across every retry and later sync request for this internal loan. The mock returns the original result on a duplicate key.
                 external = await encompass.CreateLoanAsync(externalRequest, $"mortgageflow-loan-{job.LoanId}", job.CorrelationId, cancellationToken);
-                await store.SaveMappingAsync(job.LoanId, external.ExternalLoanId, cancellationToken);
+                await store.SaveMappingAsync(job.LoanId, external.ExternalLoanId, version, cancellationToken);
             }
             else
             {
                 await encompass.GetLoanAsync(mapping.ExternalLoanId, job.CorrelationId, cancellationToken);
                 external = await encompass.UpdateLoanAsync(mapping.ExternalLoanId, externalRequest, job.CorrelationId, cancellationToken);
-                await store.SaveMappingAsync(job.LoanId, external.ExternalLoanId, cancellationToken);
+                await store.SaveMappingAsync(job.LoanId, external.ExternalLoanId, version, cancellationToken);
             }
             await store.CompleteAsync(job, external.ResponseStatusCode, cancellationToken);
             logger.LogInformation("Integration job {JobId} succeeded with external mapping established", job.Id);
@@ -55,7 +65,14 @@ public sealed class IntegrationJobProcessor(IntegrationJobStore store, ILoanServ
         return true;
     }
 
-    public static ExternalLoanRequest MapLoan(LoanServiceLoan loan) => new(loan.Id.ToString(System.Globalization.CultureInfo.InvariantCulture), loan.LoanNumber, loan.BorrowerName, loan.BorrowerEmail, loan.Principal, loan.InterestRate, loan.TermMonths, loan.PropertyAddress, loan.Status);
+    public static ExternalLoanRequest MapLoan(LoanServiceLoan loan, long? aggregateVersion = null) => new(loan.Id.ToString(System.Globalization.CultureInfo.InvariantCulture), loan.LoanNumber, loan.BorrowerName, loan.BorrowerEmail, loan.Principal, loan.InterestRate, loan.TermMonths, loan.PropertyAddress, loan.Status, aggregateVersion ?? GetAggregateVersion(loan.RowVersion));
+
+    public static long GetAggregateVersion(string rowVersion)
+    {
+        var bytes = Convert.FromBase64String(rowVersion);
+        if (bytes.Length != 8) throw new IntegrationFailureException("Loan Service returned an invalid RowVersion.", 502);
+        return unchecked((long)BinaryPrimitives.ReadUInt64BigEndian(bytes));
+    }
 }
 
 public sealed class IntegrationWorker(IServiceScopeFactory scopeFactory, IOptions<IntegrationWorkerOptions> options, ILogger<IntegrationWorker> logger) : BackgroundService

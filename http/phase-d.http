@@ -1,0 +1,23 @@
+@gateway = http://localhost:5000
+
+### Gateway health and service info
+GET {{gateway}}/health
+GET {{gateway}}/health/ready
+GET {{gateway}}/api/info
+
+### Loan collection, nested, and outbox routes
+GET {{gateway}}/api/loans?page=1&pageSize=20
+GET {{gateway}}/api/loans/1/audit
+GET {{gateway}}/api/outbox/messages?status=Published&page=1&pageSize=20
+GET {{gateway}}/api/outbox/statistics
+
+### Validation and simulator route forwarding
+GET {{gateway}}/api/validation/rules
+POST {{gateway}}/api/simulator/field-change
+Content-Type: application/json
+
+{"loan":{"loanAmount":300000,"propertyValue":375000,"annualIncome":120000,"monthlyDebts":900,"interestRate":6.25,"termMonths":360},"fieldName":"loanAmount","value":"310000"}
+
+### Integration routes
+GET {{gateway}}/api/integrations/jobs?page=1&pageSize=20
+GET {{gateway}}/api/integrations/statistics

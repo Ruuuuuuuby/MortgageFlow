@@ -11,13 +11,13 @@ public sealed class IntegrationJobStore(IntegrationDbContext db, RetryPolicy ret
 {
     private readonly IntegrationWorkerOptions _options = options.Value;
 
-    public async Task<(IntegrationJob Job, bool Created)> CreateOrGetAsync(int loanId, string loanNumber, string callerIdempotencyKey, string correlationId, CancellationToken ct)
+    public async Task<(IntegrationJob Job, bool Created)> CreateOrGetAsync(int loanId, string loanNumber, string callerIdempotencyKey, string correlationId, CancellationToken ct, long? aggregateVersion = null)
     {
         var key = IdempotencyKeyGenerator.Create(loanId, callerIdempotencyKey);
         var existing = await db.IntegrationJobs.AsNoTracking().SingleOrDefaultAsync(x => x.IdempotencyKey == key, ct);
         if (existing is not null) return (existing, false);
         var now = DateTime.UtcNow;
-        var job = new IntegrationJob { LoanId = loanId, LoanNumber = loanNumber, OperationType = "LoanSync", Status = IntegrationJobStatus.Pending, IdempotencyKey = key, MaxAttempts = _options.MaxAttempts, CreatedAt = now, UpdatedAt = now, CorrelationId = correlationId };
+        var job = new IntegrationJob { LoanId = loanId, LoanNumber = loanNumber, OperationType = "LoanSync", Status = IntegrationJobStatus.Pending, IdempotencyKey = key, MaxAttempts = _options.MaxAttempts, CreatedAt = now, UpdatedAt = now, CorrelationId = correlationId, AggregateVersion = aggregateVersion };
         db.IntegrationJobs.Add(job);
         try { await db.SaveChangesAsync(ct); return (job, true); }
         catch (DbUpdateException)
@@ -37,11 +37,18 @@ public sealed class IntegrationJobStore(IntegrationDbContext db, RetryPolicy ret
         command.Transaction = transaction.GetDbTransaction();
         command.CommandText = """
             ;WITH next_job AS (
-                SELECT TOP (1) *
-                FROM dbo.IntegrationJobs WITH (UPDLOCK, READPAST, ROWLOCK)
-                WHERE [AttemptCount] < [MaxAttempts]
-                  AND ([Status] = N'Pending' OR ([Status] = N'RetryScheduled' AND ([NextRetryAt] IS NULL OR [NextRetryAt] <= @now)))
-                ORDER BY [CreatedAt], [Id]
+                SELECT TOP (1) candidate.*
+                FROM dbo.IntegrationJobs AS candidate WITH (UPDLOCK, READPAST, ROWLOCK)
+                WHERE candidate.[AttemptCount] < candidate.[MaxAttempts]
+                  AND (candidate.[Status] = N'Pending' OR (candidate.[Status] = N'RetryScheduled' AND (candidate.[NextRetryAt] IS NULL OR candidate.[NextRetryAt] <= @now)))
+                  AND (candidate.[AggregateVersion] IS NULL OR NOT EXISTS (
+                      SELECT 1 FROM dbo.IntegrationJobs AS earlier
+                      WHERE earlier.[LoanId] = candidate.[LoanId]
+                        AND earlier.[AggregateVersion] IS NOT NULL
+                        AND earlier.[AggregateVersion] < candidate.[AggregateVersion]
+                        AND earlier.[Status] IN (N'Pending', N'Processing', N'RetryScheduled')
+                  ))
+                ORDER BY candidate.[CreatedAt], candidate.[Id]
             )
             UPDATE next_job
             SET [Status] = N'Processing', [AttemptCount] = [AttemptCount] + 1, [UpdatedAt] = @now, [NextRetryAt] = NULL
@@ -91,11 +98,11 @@ public sealed class IntegrationJobStore(IntegrationDbContext db, RetryPolicy ret
 
     public async Task<ExternalLoanMapping?> FindMappingAsync(int loanId, CancellationToken ct) => await db.ExternalLoanMappings.AsNoTracking().SingleOrDefaultAsync(x => x.InternalLoanId == loanId, ct);
 
-    public async Task SaveMappingAsync(int loanId, string externalId, CancellationToken ct)
+    public async Task SaveMappingAsync(int loanId, string externalId, long version, CancellationToken ct)
     {
         var mapping = await db.ExternalLoanMappings.SingleOrDefaultAsync(x => x.InternalLoanId == loanId, ct);
-        if (mapping is null) db.ExternalLoanMappings.Add(new ExternalLoanMapping { InternalLoanId = loanId, ExternalLoanId = externalId, CreatedAt = DateTime.UtcNow, UpdatedAt = DateTime.UtcNow });
-        else { mapping.ExternalLoanId = externalId; mapping.UpdatedAt = DateTime.UtcNow; }
+        if (mapping is null) db.ExternalLoanMappings.Add(new ExternalLoanMapping { InternalLoanId = loanId, ExternalLoanId = externalId, LastSyncedVersion = version, CreatedAt = DateTime.UtcNow, UpdatedAt = DateTime.UtcNow });
+        else { mapping.ExternalLoanId = externalId; mapping.LastSyncedVersion = Math.Max(mapping.LastSyncedVersion ?? 0, version); mapping.UpdatedAt = DateTime.UtcNow; }
         try { await db.SaveChangesAsync(ct); }
         catch (DbUpdateException)
         {

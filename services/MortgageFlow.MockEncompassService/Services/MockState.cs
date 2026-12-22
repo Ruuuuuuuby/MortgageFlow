@@ -42,9 +42,19 @@ public sealed class MockExternalState
     {
         lock (_gate)
         {
-            if (_idempotency.TryGetValue(idempotencyKey, out var knownId) && _loans.TryGetValue(knownId, out var known)) return (known, false);
+            if (_idempotency.TryGetValue(idempotencyKey, out var knownId) && _loans.TryGetValue(knownId, out var known))
+            {
+                if (request.AggregateVersion > known.AggregateVersion)
+                {
+                    known = FromRequest(knownId, request);
+                    _loans[knownId] = known;
+                    var updatedNames = request.BorrowerName.Split(' ', 2, StringSplitOptions.RemoveEmptyEntries);
+                    if (_borrowers.TryGetValue(knownId, out var borrower)) _borrowers[knownId] = borrower with { FirstName = updatedNames.FirstOrDefault() ?? "Demo", LastName = updatedNames.Skip(1).FirstOrDefault() ?? "Borrower", Email = request.BorrowerEmail };
+                }
+                return (known, false);
+            }
             var id = "MOCK-LOAN-" + Guid.NewGuid().ToString("N")[..12].ToUpperInvariant();
-            var loan = new MockLoan(id, request.InternalLoanId, request.LoanNumber, request.BorrowerName, request.BorrowerEmail, request.Principal, request.InterestRate, request.TermMonths, request.PropertyAddress, request.Status, DateTime.UtcNow);
+            var loan = FromRequest(id, request);
             var names = request.BorrowerName.Split(' ', 2, StringSplitOptions.RemoveEmptyEntries);
             _loans[id] = loan;
             _idempotency[idempotencyKey] = id;
@@ -58,8 +68,9 @@ public sealed class MockExternalState
     {
         lock (_gate)
         {
-            if (!_loans.ContainsKey(id)) return null;
-            var updated = new MockLoan(id, request.InternalLoanId, request.LoanNumber, request.BorrowerName, request.BorrowerEmail, request.Principal, request.InterestRate, request.TermMonths, request.PropertyAddress, request.Status, DateTime.UtcNow);
+            if (!_loans.TryGetValue(id, out var current)) return null;
+            if (request.AggregateVersion < current.AggregateVersion) return current;
+            var updated = FromRequest(id, request);
             _loans[id] = updated; return updated;
         }
     }
@@ -85,6 +96,8 @@ public sealed class MockExternalState
     {
         lock (_gate) return _documents.Values.Where(x => x.ExternalLoanId == loanId).OrderBy(x => x.CreatedAtUtc).ToArray();
     }
+
+    private static MockLoan FromRequest(string id, ExternalLoanRequest request) => new(id, request.InternalLoanId, request.LoanNumber, request.BorrowerName, request.BorrowerEmail, request.Principal, request.InterestRate, request.TermMonths, request.PropertyAddress, request.Status, DateTime.UtcNow, request.AggregateVersion);
 }
 
 public enum MockFaultMode { TooManyRequests, InternalServerError, ServiceUnavailable, Timeout, BadRequest }
