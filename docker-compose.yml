@@ -69,6 +69,61 @@ services:
     networks:
       - mortgageflow-network
 
+  integration-service:
+    build:
+      context: ./services/MortgageFlow.IntegrationService
+      dockerfile: Dockerfile
+    container_name: mortgageflow-integration-service
+    environment:
+      ASPNETCORE_ENVIRONMENT: Development
+      ASPNETCORE_HTTP_PORTS: 8080
+      Database__ApplyMigrationsOnStartup: "true"
+      ConnectionStrings__IntegrationDb: "Server=sqlserver,1433;Database=IntegrationDb;User Id=sa;Password=${MSSQL_SA_PASSWORD:?Database password required};Encrypt=False;TrustServerCertificate=True"
+      LoanService__BaseUrl: http://loan-service:8080
+      MockEncompass__BaseUrl: http://mock-encompass-service:8080
+      MockEncompass__ClientId: ${MOCK_ENCOMPASS_CLIENT_ID:-mortgageflow-demo-client}
+      MockEncompass__ClientSecret: ${MOCK_ENCOMPASS_CLIENT_SECRET:-local-demo-secret-change-me}
+    ports:
+      - "127.0.0.1:5003:8080"
+    networks:
+      - mortgageflow-network
+    depends_on:
+      sqlserver:
+        condition: service_healthy
+      loan-service:
+        condition: service_started
+      mock-encompass-service:
+        condition: service_started
+
+  mock-encompass-service:
+    build:
+      context: ./services/MortgageFlow.MockEncompassService
+      dockerfile: Dockerfile
+    container_name: mortgageflow-mock-encompass-service
+    environment:
+      ASPNETCORE_ENVIRONMENT: Development
+      ASPNETCORE_HTTP_PORTS: 8080
+      MockAuth__ClientId: ${MOCK_ENCOMPASS_CLIENT_ID:-mortgageflow-demo-client}
+      MockAuth__ClientSecret: ${MOCK_ENCOMPASS_CLIENT_SECRET:-local-demo-secret-change-me}
+      MockAuth__TokenLifetimeSeconds: 300
+    ports:
+      - "127.0.0.1:5004:8080"
+    networks:
+      - mortgageflow-network
+
+  integration-test-runner:
+    profiles: ["testing"]
+    build:
+      context: .
+      dockerfile: tests/MortgageFlow.IntegrationService.Tests/Dockerfile
+    environment:
+      INTEGRATION_TEST_CONNECTION: "Server=sqlserver,1433;Database=IntegrationDb;User Id=sa;Password=${MSSQL_SA_PASSWORD:?Database password required};Encrypt=False;TrustServerCertificate=True"
+    networks:
+      - mortgageflow-network
+    depends_on:
+      sqlserver:
+        condition: service_healthy
+
 volumes:
   sql-data:
 

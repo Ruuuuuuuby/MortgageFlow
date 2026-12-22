@@ -1,0 +1,31 @@
+@baseUrl = http://localhost:5003
+
+### Health and readiness
+GET {{baseUrl}}/health
+GET {{baseUrl}}/health/ready
+GET {{baseUrl}}/api/info
+
+### Integration Service Swagger document
+GET {{baseUrl}}/swagger/v1/swagger.json
+
+### Enqueue a persisted Loan Service record. Reuse this key only for this logical request.
+POST {{baseUrl}}/api/integrations/loans/1/sync
+Idempotency-Key: phasec-demo-loan-1-sync-001
+X-Correlation-ID: 9e21f204-85a6-4ad3-b2a2-3b43ca5f07b9
+
+### Job list and state filter
+GET {{baseUrl}}/api/integrations/jobs?page=1&pageSize=20
+GET {{baseUrl}}/api/integrations/jobs?status=Succeeded&page=1&pageSize=20
+
+### Job details and attempt history
+GET {{baseUrl}}/api/integrations/jobs/1
+GET {{baseUrl}}/api/integrations/jobs/1/attempts
+
+### External mapping
+GET {{baseUrl}}/api/integrations/mappings/1
+
+### State counts
+GET {{baseUrl}}/api/integrations/statistics
+
+### Manually retry a dead-lettered job only
+POST {{baseUrl}}/api/integrations/jobs/1/retry

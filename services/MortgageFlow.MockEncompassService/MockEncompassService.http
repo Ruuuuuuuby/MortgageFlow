@@ -1,0 +1,87 @@
+@baseUrl = http://localhost:5004
+@clientId = mortgageflow-demo-client
+@clientSecret = local-demo-secret-change-me
+@accessToken = paste-development-token-here
+@externalLoanId = paste-mock-loan-id-here
+
+### Health and info
+GET {{baseUrl}}/health
+GET {{baseUrl}}/api/info
+
+### Development-only mock credentials. Replace from environment when overridden.
+POST {{baseUrl}}/oauth/token
+Content-Type: application/x-www-form-urlencoded
+
+grant_type=client_credentials&client_id={{clientId}}&client_secret={{clientSecret}}
+
+### Synthetic external loan creation (requires bearer token and idempotency key)
+POST {{baseUrl}}/api/loans
+Authorization: Bearer {{accessToken}}
+Idempotency-Key: phasec-mock-loan-create-001
+Content-Type: application/json
+
+{
+  "internalLoanId": "1001",
+  "loanNumber": "MF-PHASEC-DEMO-01",
+  "borrowerName": "Alex Fiction",
+  "borrowerEmail": "alex.fiction@example.test",
+  "principal": 325000,
+  "interestRate": 6.125,
+  "termMonths": 360,
+  "propertyAddress": "7 Demo Street, Sample City, OR",
+  "status": "Pending"
+}
+
+### External loan retrieval and update
+GET {{baseUrl}}/api/loans/{{externalLoanId}}
+Authorization: Bearer {{accessToken}}
+
+PUT {{baseUrl}}/api/loans/{{externalLoanId}}
+Authorization: Bearer {{accessToken}}
+Content-Type: application/json
+
+{
+  "internalLoanId": "1001",
+  "loanNumber": "MF-PHASEC-DEMO-01",
+  "borrowerName": "Alex Fiction",
+  "borrowerEmail": "alex.fiction@example.test",
+  "principal": 325000,
+  "interestRate": 6.0,
+  "termMonths": 360,
+  "propertyAddress": "7 Demo Street, Sample City, OR",
+  "status": "Approved"
+}
+
+### Borrower retrieval and update
+GET {{baseUrl}}/api/loans/{{externalLoanId}}/borrower
+Authorization: Bearer {{accessToken}}
+
+PUT {{baseUrl}}/api/loans/{{externalLoanId}}/borrower
+Authorization: Bearer {{accessToken}}
+Content-Type: application/json
+
+{ "firstName": "Alex", "lastName": "Fiction", "email": "alex.fiction@example.test" }
+
+### Document metadata creation and retrieval
+POST {{baseUrl}}/api/loans/{{externalLoanId}}/documents
+Authorization: Bearer {{accessToken}}
+Content-Type: application/json
+
+{ "fileName": "fictional-paystub.pdf", "documentType": "IncomeVerification", "sizeBytes": 12345, "description": "Synthetic metadata only" }
+
+GET {{baseUrl}}/api/loans/{{externalLoanId}}/documents
+Authorization: Bearer {{accessToken}}
+
+### Development-only fault controls; configure failure of next two API operations
+POST {{baseUrl}}/api/dev/faults
+Authorization: Bearer {{accessToken}}
+Content-Type: application/json
+
+{ "mode": "TooManyRequests", "failNextRequests": 2 }
+
+### Read/reset fault plan after the finite sequence recovers
+GET {{baseUrl}}/api/dev/faults
+Authorization: Bearer {{accessToken}}
+
+POST {{baseUrl}}/api/dev/faults/reset
+Authorization: Bearer {{accessToken}}
