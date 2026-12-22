@@ -57,3 +57,17 @@ GET {{baseUrl}}/api/loans/statistics
 
 ### Delete
 DELETE {{baseUrl}}/api/loans/1
+
+### Validate a persisted loan using explicit caller-provided facts
+POST {{baseUrl}}/api/loans/1/validate
+Content-Type: application/json
+
+{
+  "propertyValue": 500000,
+  "grossMonthlyIncome": 12000,
+  "monthlyDebtPayments": 500,
+  "monthlyPropertyTaxes": 400,
+  "monthlyInsurance": 120,
+  "monthlyHoa": 0,
+  "creditScore": 700
+}

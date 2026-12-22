@@ -11,6 +11,11 @@ var connectionString = builder.Configuration.GetConnectionString("LoanDb")
     ?? throw new InvalidOperationException("ConnectionStrings:LoanDb must be configured through environment variables or appsettings.");
 builder.Services.AddDbContext<LoanDbContext>(options => options.UseSqlServer(connectionString));
 builder.Services.AddScoped<ILoanService, LoanService>();
+builder.Services.AddHttpClient<ILoanValidationClient, LoanValidationClient>(client =>
+{
+    client.BaseAddress = new Uri(builder.Configuration["ValidationService:BaseUrl"] ?? "http://validation-service:8080");
+    client.Timeout = TimeSpan.FromSeconds(5);
+});
 builder.Services.AddControllers();
 builder.Services.AddEndpointsApiExplorer();
 builder.Services.AddSwaggerGen();

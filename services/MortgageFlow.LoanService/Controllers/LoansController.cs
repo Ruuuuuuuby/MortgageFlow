@@ -7,7 +7,7 @@ namespace MortgageFlow.LoanService.Controllers;
 
 [ApiController]
 [Route("api/loans")]
-public sealed class LoansController(ILoanService loans) : ControllerBase
+public sealed class LoansController(ILoanService loans, ILoanValidationClient validationClient) : ControllerBase
 {
     [HttpPost]
     [ProducesResponseType<LoanResponse>(StatusCodes.Status201Created)]
@@ -44,4 +44,16 @@ public sealed class LoansController(ILoanService loans) : ControllerBase
 
     [HttpGet("statistics")]
     public async Task<ActionResult<LoanStatisticsResponse>> Statistics(CancellationToken ct) => Ok(await loans.GetStatisticsAsync(ct));
+
+    [HttpPost("{id:int}/validate")]
+    public async Task<ActionResult<LoanValidationResultDto>> Validate(int id, ValidateLoanRequest request, CancellationToken ct)
+    {
+        var loan = await loans.GetAsync(id, ct);
+        if (loan is null) return NotFound();
+        try { return Ok(await validationClient.ValidateAsync(loan, request, ct)); }
+        catch (ValidationServiceUnavailableException ex)
+        {
+            return Problem(statusCode: StatusCodes.Status503ServiceUnavailable, title: "Validation Service unavailable", detail: ex.Message);
+        }
+    }
 }

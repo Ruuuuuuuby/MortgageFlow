@@ -1,0 +1,85 @@
+@baseUrl = http://localhost:5002
+
+### Health and info
+GET {{baseUrl}}/health
+GET {{baseUrl}}/api/info
+
+### Swagger document
+GET {{baseUrl}}/swagger/v1/swagger.json
+
+### Rules
+GET {{baseUrl}}/api/validation/rules
+
+### Evaluate fictional loan with all required inputs
+POST {{baseUrl}}/api/validation/evaluate
+Content-Type: application/json
+
+{
+  "loanNumber": "MF-PHASEB-HTTP-01",
+  "borrowerName": "Taylor Example",
+  "loanAmount": 400000,
+  "propertyValue": 500000,
+  "grossMonthlyIncome": 12000,
+  "monthlyDebtPayments": 500,
+  "monthlyPropertyTaxes": 400,
+  "monthlyInsurance": 120,
+  "monthlyHoa": 0,
+  "annualInterestRate": 6,
+  "loanTermMonths": 360,
+  "creditScore": 700
+}
+
+### DTI includes P&I, taxes, insurance, HOA, and existing monthly debt
+POST {{baseUrl}}/api/validation/calculate-dti
+Content-Type: application/json
+
+{
+  "loanAmount": 400000,
+  "annualInterestRate": 6,
+  "loanTermMonths": 360,
+  "grossMonthlyIncome": 12000,
+  "monthlyDebtPayments": 500,
+  "monthlyPropertyTaxes": 400,
+  "monthlyInsurance": 120,
+  "monthlyHoa": 0
+}
+
+### LTV
+POST {{baseUrl}}/api/validation/calculate-ltv
+Content-Type: application/json
+
+{ "loanAmount": 400000, "propertyValue": 500000 }
+
+### Monthly principal and interest
+POST {{baseUrl}}/api/validation/calculate-payment
+Content-Type: application/json
+
+{ "loanAmount": 300000, "annualInterestRate": 0, "loanTermMonths": 360 }
+
+### Simulator FieldChange (value is interpreted using the named loan field type)
+POST {{baseUrl}}/api/simulator/field-change
+Content-Type: application/json
+
+{
+  "loan": {
+    "loanNumber": "MF-PHASEB-HTTP-02", "borrowerName": "Jamie Fiction",
+    "loanAmount": 400000, "propertyValue": 500000, "grossMonthlyIncome": 12000,
+    "monthlyDebtPayments": 500, "monthlyPropertyTaxes": 400, "monthlyInsurance": 120,
+    "monthlyHoa": 0, "annualInterestRate": 6, "loanTermMonths": 360, "creditScore": 700
+  },
+  "fieldName": "LoanAmount",
+  "value": 450000
+}
+
+### Simulator BeforeCommit (blocking errors cancel; warnings allow)
+POST {{baseUrl}}/api/simulator/before-commit
+Content-Type: application/json
+
+{
+  "loan": {
+    "loanNumber": "MF-PHASEB-HTTP-03", "borrowerName": "Morgan Fiction",
+    "loanAmount": 400000, "propertyValue": 500000, "grossMonthlyIncome": 12000,
+    "monthlyDebtPayments": 500, "monthlyPropertyTaxes": 400, "monthlyInsurance": 120,
+    "monthlyHoa": 0, "annualInterestRate": 6, "loanTermMonths": 360, "creditScore": 610
+  }
+}
