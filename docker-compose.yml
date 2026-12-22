@@ -40,6 +40,8 @@ services:
     environment:
       ASPNETCORE_ENVIRONMENT: Development
       ASPNETCORE_HTTP_PORTS: 8080
+      Database__ApplyMigrationsOnStartup: "true"
+      ConnectionStrings__LoanDb: "Server=sqlserver,1433;Database=LoanDb;User Id=sa;Password=${MSSQL_SA_PASSWORD:?Database password required};Encrypt=False;TrustServerCertificate=True"
 
     ports:
       - "127.0.0.1:5001:8080"

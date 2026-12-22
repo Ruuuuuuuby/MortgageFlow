@@ -1,6 +1,59 @@
-@MortgageFlow.LoanService_HostAddress = http://localhost:5045
+@baseUrl = http://localhost:5001
 
-GET {{MortgageFlow.LoanService_HostAddress}}/weatherforecast/
-Accept: application/json
+### Liveness
+GET {{baseUrl}}/health
 
-###
+### SQL Server readiness
+GET {{baseUrl}}/health/ready
+
+### Existing service information endpoint
+GET {{baseUrl}}/api/info
+
+### Swagger UI
+GET {{baseUrl}}/swagger
+
+### Create fictional loan
+POST {{baseUrl}}/api/loans
+Content-Type: application/json
+
+{
+  "loanNumber": "MF-DEMO-HTTP-0001",
+  "borrowerFirstName": "Jordan",
+  "borrowerLastName": "Reed",
+  "borrowerEmail": "jordan.reed@example.test",
+  "principal": 385000,
+  "interestRate": 6.125,
+  "termMonths": 360,
+  "propertyAddress": "620 Alder Street, Madison, WI"
+}
+
+### List with pagination
+GET {{baseUrl}}/api/loans?page=1&pageSize=20
+
+### Search and filter
+GET {{baseUrl}}/api/loans?search=Jordan&statusId=1&page=1&pageSize=10
+
+### Read one loan
+GET {{baseUrl}}/api/loans/1
+
+### Update (copy rowVersion from GET response)
+PUT {{baseUrl}}/api/loans/1
+Content-Type: application/json
+
+{
+  "principal": 385000,
+  "interestRate": 5.99,
+  "termMonths": 360,
+  "propertyAddress": "620 Alder Street, Madison, WI",
+  "loanStatusId": 2,
+  "rowVersion": "AAAAAAAAB9E="
+}
+
+### Read audit history
+GET {{baseUrl}}/api/loans/1/audit
+
+### Loan statistics
+GET {{baseUrl}}/api/loans/statistics
+
+### Delete
+DELETE {{baseUrl}}/api/loans/1
