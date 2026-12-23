@@ -90,6 +90,21 @@ services:
       integration-service:
         condition: service_started
 
+  frontend:
+    build:
+      context: ./frontend
+      dockerfile: Dockerfile
+      args:
+        VITE_API_BASE_URL: /api
+    container_name: mortgageflow-frontend
+    ports:
+      - "127.0.0.1:5173:80"
+    networks:
+      - mortgageflow-network
+    depends_on:
+      api-gateway:
+        condition: service_started
+
   integration-service:
     build:
       context: ./services/MortgageFlow.IntegrationService
