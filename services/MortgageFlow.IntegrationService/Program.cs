@@ -10,7 +10,7 @@ builder.Services.Configure<MockEncompassOptions>(builder.Configuration.GetSectio
 var connection = builder.Configuration.GetConnectionString("IntegrationDb")
     ?? throw new InvalidOperationException("ConnectionStrings:IntegrationDb must be configured. Integration Service does not connect to LoanDb.");
 builder.Services.AddDbContext<IntegrationDbContext>(options => options.UseSqlServer(connection));
-builder.Services.AddHealthChecks().AddDbContextCheck<IntegrationDbContext>("integration-database");
+builder.Services.AddHealthChecks().AddDbContextCheck<IntegrationDbContext>("integration-database", tags: ["ready"]);
 builder.Services.AddProblemDetails();
 builder.Services.AddExceptionHandler<IntegrationExceptionHandler>();
 builder.Services.AddControllers().AddJsonOptions(options => options.JsonSerializerOptions.Converters.Add(new System.Text.Json.Serialization.JsonStringEnumConverter()));
@@ -48,8 +48,8 @@ if (app.Configuration.GetValue<bool>("Database:ApplyMigrationsOnStartup"))
 app.UseExceptionHandler();
 if (app.Environment.IsDevelopment()) { app.UseSwagger(); app.UseSwaggerUI(); }
 app.MapControllers();
-app.MapHealthChecks("/health");
-app.MapHealthChecks("/health/ready");
+app.MapHealthChecks("/health", new Microsoft.AspNetCore.Diagnostics.HealthChecks.HealthCheckOptions { Predicate = _ => false });
+app.MapHealthChecks("/health/ready", new Microsoft.AspNetCore.Diagnostics.HealthChecks.HealthCheckOptions { Predicate = check => check.Tags.Contains("ready") });
 app.MapGet("/api/info", () => new { Service = "MortgageFlow.IntegrationService", Version = "1.0.0", Status = "Running", DataOwner = "IntegrationDb" });
 app.Run();
 

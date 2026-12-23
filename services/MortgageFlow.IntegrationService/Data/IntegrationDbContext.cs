@@ -21,6 +21,7 @@ public sealed class IntegrationDbContext(DbContextOptions<IntegrationDbContext> 
             e.Property(x => x.LastError).HasMaxLength(500);
             e.Property(x => x.RowVersion).IsRowVersion();
             e.Property(x => x.CorrelationId).HasMaxLength(80).IsRequired();
+            e.HasIndex(x => new { x.Status, x.LeaseExpiresAt });
             e.HasIndex(x => new { x.LoanId, x.AggregateVersion });
             e.HasIndex(x => x.IdempotencyKey).IsUnique();
             e.HasIndex(x => new { x.Status, x.NextRetryAt, x.CreatedAt });

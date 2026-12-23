@@ -24,7 +24,7 @@ The BackgroundService uses `PeriodicTimer`, creates a DI scope for each processi
 
 Only dead-lettered jobs can be manually retried. Manual retry retains the lifetime attempt sequence and extends `MaxAttempts` by one configured retry budget. It preserves the job idempotency key and correlation id.
 
-Callers must supply an `Idempotency-Key`. The IntegrationDb unique index prevents duplicate job rows; duplicate concurrent requests resolve to the winning job. External creation uses a stable key derived from internal loan id across retries and future sync jobs. The external mapping drives subsequent updates. This provides idempotent request handling and at-least-once job delivery, not exactly-once distributed execution. The mock stores external loans and idempotency keys only in memory. If it restarts after an external create but before local mapping is durable, that key is lost and a duplicate external create is possible. A persistent external idempotency store or reconciliation process would be needed to remove that limitation. Phase D outbox delivery is not included.
+Callers must supply an `Idempotency-Key`. The IntegrationDb unique index prevents duplicate job rows; duplicate concurrent requests resolve to the winning job. External creation uses a stable key derived from internal loan id across retries and future sync jobs. The external mapping drives subsequent updates. This provides idempotent request handling and at-least-once job delivery, not exactly-once distributed execution. The mock stores external loans and idempotency keys in a separate SQLite database mounted on a dedicated Docker volume. Existing mappings are checked against the mock; if a mapped record is missing after a legacy in-memory restart, a recovery create uses the stable internal-loan key and updates only that loan mapping. This still cannot remove the distributed failure window if an external side effect succeeds before local completion is stored. Phase D outbox delivery is not included.
 
 ## OAuth-style token handling
 
@@ -34,7 +34,7 @@ The committed `appsettings.Development.json` values `mortgageflow-demo-client` a
 
 ## Mock API and fault injection
 
-The mock implements token issuance; loan create/get/update; borrower get/update; and document metadata create/list. External ids use synthetic `MOCK-*` values. State and idempotency are held in thread-safe in-memory dictionaries and reset when the mock process restarts.
+The mock implements token issuance; loan create/get/update; borrower get/update; and document metadata create/list. External ids use synthetic `MOCK-*` values. External loan, borrower, document metadata, aggregate version, and creation idempotency state are persisted in SQLite. OAuth-style tokens remain in memory and expire; SQLite state is local demo state and is not shared across replicas.
 
 In Development only, authenticated `POST /api/dev/faults` configures the next N API operations to return 429, 500, 503, 400, or delay long enough to time out the Integration Service client. The finite failure count then returns to normal; `POST /api/dev/faults/reset` clears it immediately. Fault control actions return 404 outside Development. OAuth token issuance and fault-control requests are excluded from failure consumption so a configured fault targets a mock business API operation.
 

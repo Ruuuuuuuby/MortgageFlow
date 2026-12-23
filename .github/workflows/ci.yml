@@ -1,0 +1,91 @@
+name: CI
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+permissions:
+  contents: read
+jobs:
+  backend:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 10.0.x
+          cache: true
+          cache-dependency-path: '**/*.csproj'
+      - run: dotnet restore MortgageFlow.sln
+      - run: dotnet build MortgageFlow.sln --no-restore --configuration Release
+      - run: dotnet test MortgageFlow.sln --no-build --configuration Release --logger 'trx;LogFileName=backend.trx'
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: backend-test-results
+          path: '**/TestResults/*.trx'
+          if-no-files-found: ignore
+  sql-server-integration:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 10.0.x
+          cache: true
+          cache-dependency-path: '**/*.csproj'
+      - name: Generate ephemeral SQL password and isolated connections
+        run: |
+          python3 - <<'PY' >> "$GITHUB_ENV"
+          import secrets
+          password = secrets.token_urlsafe(28) + "Aa9!"
+          print(f"CI_SQL_PASSWORD={password}")
+          print(f"LOANDB_TEST_CONNECTION=Server=localhost,1433;Database=LoanDb_PhaseF_CI;User Id=sa;Password={password};Encrypt=False;TrustServerCertificate=True;Connect Timeout=30")
+          print(f"INTEGRATION_TEST_CONNECTION=Server=localhost,1433;Database=IntegrationDb_PhaseF_CI;User Id=sa;Password={password};Encrypt=False;TrustServerCertificate=True;Connect Timeout=30")
+          PY
+      - name: Start isolated SQL Server Developer
+        run: docker run -d --name mortgageflow-phasef-sql -e ACCEPT_EULA=Y -e MSSQL_PID=Developer -e MSSQL_SA_PASSWORD="$CI_SQL_PASSWORD" -p 1433:1433 mcr.microsoft.com/mssql/server:2022-latest
+      - name: Wait for SQL Server
+        run: |
+          for attempt in $(seq 1 30); do
+            if docker exec mortgageflow-phasef-sql /opt/mssql-tools18/bin/sqlcmd -S localhost -U sa -P "$CI_SQL_PASSWORD" -C -Q 'SELECT 1' >/dev/null 2>&1; then exit 0; fi
+            sleep 2
+          done
+          docker logs mortgageflow-phasef-sql
+          exit 1
+      - run: dotnet test tests/MortgageFlow.LoanService.Tests/MortgageFlow.LoanService.Tests.csproj --configuration Release --logger 'trx;LogFileName=loan-sql.trx'
+      - run: dotnet test tests/MortgageFlow.IntegrationService.Tests/MortgageFlow.IntegrationService.Tests.csproj --configuration Release --logger 'trx;LogFileName=integration-sql.trx'
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: sql-test-results
+          path: '**/TestResults/*.trx'
+          if-no-files-found: ignore
+      - name: Stop and remove isolated SQL Server
+        if: always()
+        run: docker rm -f mortgageflow-phasef-sql || true
+  frontend:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: frontend
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - run: npm ci
+      - run: npm run typecheck
+      - run: npm run lint
+      - run: npm test
+      - run: npm run build
+  docker:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Generate ephemeral Compose interpolation password
+        run: python3 -c "import secrets; print('MSSQL_SA_PASSWORD=' + secrets.token_urlsafe(28) + 'Aa9!')" >> "$GITHUB_ENV"
+      - run: docker compose config --quiet
+      - run: docker compose build api-gateway frontend loan-service validation-service integration-service mock-encompass-service

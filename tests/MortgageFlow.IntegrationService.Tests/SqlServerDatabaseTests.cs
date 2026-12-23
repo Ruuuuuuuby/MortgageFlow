@@ -1,4 +1,5 @@
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Data.SqlClient;
 using Microsoft.Extensions.Options;
 using MortgageFlow.IntegrationService.Data;
 using MortgageFlow.IntegrationService.Domain;
@@ -11,7 +12,11 @@ public sealed class SqlServerFactAttribute : FactAttribute
 {
     public SqlServerFactAttribute()
     {
-        if (string.IsNullOrWhiteSpace(Environment.GetEnvironmentVariable("INTEGRATION_TEST_CONNECTION"))) Skip = "Set INTEGRATION_TEST_CONNECTION to run SQL Server-backed IntegrationDb tests.";
+        var connection = Environment.GetEnvironmentVariable("INTEGRATION_TEST_CONNECTION");
+        if (string.IsNullOrWhiteSpace(connection)) { Skip = "Set INTEGRATION_TEST_CONNECTION to an isolated SQL Server PhaseF test database."; return; }
+        var database = new SqlConnectionStringBuilder(connection).InitialCatalog;
+        if (!database.Contains("PhaseF_Test", StringComparison.OrdinalIgnoreCase) && !database.EndsWith("_CI", StringComparison.OrdinalIgnoreCase))
+            Skip = "Refusing to run SQL Server-backed tests unless the database name contains PhaseF_Test or ends in _CI.";
     }
 }
 

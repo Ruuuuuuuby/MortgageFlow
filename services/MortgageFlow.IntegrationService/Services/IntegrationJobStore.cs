@@ -35,6 +35,9 @@ public sealed class IntegrationJobStore(IntegrationDbContext db, RetryPolicy ret
         var connection = db.Database.GetDbConnection();
         await using var command = connection.CreateCommand();
         command.Transaction = transaction.GetDbTransaction();
+        var claimToken = Guid.NewGuid();
+        var now = DateTime.UtcNow;
+        var leaseUntil = now.AddSeconds(Math.Clamp(_options.LeaseTimeoutSeconds, 30, 3600));
         command.CommandText = """
             ;WITH next_job AS (
                 SELECT TOP (1) candidate.*
@@ -51,10 +54,13 @@ public sealed class IntegrationJobStore(IntegrationDbContext db, RetryPolicy ret
                 ORDER BY candidate.[CreatedAt], candidate.[Id]
             )
             UPDATE next_job
-            SET [Status] = N'Processing', [AttemptCount] = [AttemptCount] + 1, [UpdatedAt] = @now, [NextRetryAt] = NULL
+            SET [Status] = N'Processing', [AttemptCount] = [AttemptCount] + 1, [UpdatedAt] = @now, [NextRetryAt] = NULL,
+                [ClaimToken] = @claimToken, [LeaseExpiresAt] = @leaseUntil
             OUTPUT INSERTED.[Id];
             """;
-        var parameter = command.CreateParameter(); parameter.ParameterName = "@now"; parameter.DbType = DbType.DateTime2; parameter.Value = DateTime.UtcNow; command.Parameters.Add(parameter);
+        AddParameter(command, "@now", DbType.DateTime2, now);
+        AddParameter(command, "@claimToken", DbType.Guid, claimToken);
+        AddParameter(command, "@leaseUntil", DbType.DateTime2, leaseUntil);
         var result = await command.ExecuteScalarAsync(ct);
         if (result is null or DBNull) { await transaction.CommitAsync(ct); return null; }
         var id = Convert.ToInt64(result);
@@ -71,19 +77,22 @@ public sealed class IntegrationJobStore(IntegrationDbContext db, RetryPolicy ret
 
     public async Task CompleteAsync(IntegrationJob job, int? statusCode, CancellationToken ct)
     {
-        var tracked = await db.IntegrationJobs.SingleAsync(x => x.Id == job.Id, ct);
+        var tracked = await db.IntegrationJobs.SingleOrDefaultAsync(x => x.Id == job.Id && x.Status == IntegrationJobStatus.Processing && x.ClaimToken == job.ClaimToken && x.ClaimToken != null, ct);
+        if (tracked is null) return;
         var attempt = await db.IntegrationAttempts.SingleAsync(x => x.IntegrationJobId == job.Id && x.AttemptNumber == job.AttemptCount, ct);
         var now = DateTime.UtcNow;
         JobStateTransitions.Apply(tracked, IntegrationJobStatus.Succeeded, now);
         tracked.LoanNumber = job.LoanNumber;
         tracked.LastError = null;
+        tracked.ClaimToken = null; tracked.LeaseExpiresAt = null;
         attempt.CompletedAt = now; attempt.HttpStatusCode = statusCode; attempt.Result = "Succeeded";
         await db.SaveChangesAsync(ct);
     }
 
     public async Task FailAsync(IntegrationJob job, int? statusCode, string sanitizedReason, TimeSpan? retryAfter, bool networkFailure, CancellationToken ct)
     {
-        var tracked = await db.IntegrationJobs.SingleAsync(x => x.Id == job.Id, ct);
+        var tracked = await db.IntegrationJobs.SingleOrDefaultAsync(x => x.Id == job.Id && x.Status == IntegrationJobStatus.Processing && x.ClaimToken == job.ClaimToken && x.ClaimToken != null, ct);
+        if (tracked is null) return;
         var attempt = await db.IntegrationAttempts.SingleAsync(x => x.IntegrationJobId == job.Id && x.AttemptNumber == job.AttemptCount, ct);
         var retry = retryPolicy.HasAttemptsRemaining(tracked.AttemptCount, tracked.MaxAttempts, statusCode, networkFailure);
         var next = retry ? IntegrationJobStatus.RetryScheduled : IntegrationJobStatus.DeadLettered;
@@ -91,9 +100,15 @@ public sealed class IntegrationJobStore(IntegrationDbContext db, RetryPolicy ret
         JobStateTransitions.Apply(tracked, next, now);
         tracked.LoanNumber = job.LoanNumber;
         tracked.LastError = Sanitize(sanitizedReason);
+        tracked.ClaimToken = null; tracked.LeaseExpiresAt = null;
         tracked.NextRetryAt = retry ? now + retryPolicy.GetDelay(tracked.AttemptCount, retryAfter) : null;
         attempt.CompletedAt = now; attempt.HttpStatusCode = statusCode; attempt.Result = next.ToString(); attempt.SanitizedErrorMessage = tracked.LastError;
         await db.SaveChangesAsync(ct);
+    }
+
+    private static void AddParameter(System.Data.Common.DbCommand command, string name, DbType type, object value)
+    {
+        var parameter = command.CreateParameter(); parameter.ParameterName = name; parameter.DbType = type; parameter.Value = value; command.Parameters.Add(parameter);
     }
 
     public async Task<ExternalLoanMapping?> FindMappingAsync(int loanId, CancellationToken ct) => await db.ExternalLoanMappings.AsNoTracking().SingleOrDefaultAsync(x => x.InternalLoanId == loanId, ct);
@@ -126,20 +141,22 @@ public sealed class IntegrationJobStore(IntegrationDbContext db, RetryPolicy ret
 
     public async Task RecoverAbandonedAsync(CancellationToken ct)
     {
-        var cutoff = DateTime.UtcNow.AddSeconds(-Math.Max(30, _options.LeaseTimeoutSeconds));
-        var ids = await db.IntegrationJobs.AsNoTracking().Where(x => x.Status == IntegrationJobStatus.Processing && x.UpdatedAt < cutoff).OrderBy(x => x.UpdatedAt).Select(x => x.Id).Take(50).ToListAsync(ct);
+        var now = DateTime.UtcNow;
+        var cutoff = now.AddSeconds(-Math.Max(30, _options.LeaseTimeoutSeconds));
+        var ids = await db.IntegrationJobs.AsNoTracking().Where(x => x.Status == IntegrationJobStatus.Processing && (x.LeaseExpiresAt <= now || x.LeaseExpiresAt == null && x.UpdatedAt < cutoff)).OrderBy(x => x.LeaseExpiresAt ?? x.UpdatedAt).Select(x => x.Id).Take(50).ToListAsync(ct);
         foreach (var id in ids)
         {
             await using var transaction = await db.Database.BeginTransactionAsync(ct);
-            var job = await db.IntegrationJobs.SingleOrDefaultAsync(x => x.Id == id && x.Status == IntegrationJobStatus.Processing && x.UpdatedAt < cutoff, ct);
+            var job = await db.IntegrationJobs.SingleOrDefaultAsync(x => x.Id == id && x.Status == IntegrationJobStatus.Processing && (x.LeaseExpiresAt <= now || x.LeaseExpiresAt == null && x.UpdatedAt < cutoff), ct);
             if (job is null) { await transaction.CommitAsync(ct); continue; }
             var attempt = await db.IntegrationAttempts.SingleOrDefaultAsync(x => x.IntegrationJobId == id && x.AttemptNumber == job.AttemptCount && x.CompletedAt == null, ct);
-            var now = DateTime.UtcNow;
+            var recoveredAt = DateTime.UtcNow;
             var retry = job.AttemptCount < job.MaxAttempts;
-            JobStateTransitions.Apply(job, retry ? IntegrationJobStatus.RetryScheduled : IntegrationJobStatus.DeadLettered, now);
+            JobStateTransitions.Apply(job, retry ? IntegrationJobStatus.RetryScheduled : IntegrationJobStatus.DeadLettered, recoveredAt);
             job.LastError = "Processing lease expired; outcome is unknown.";
-            job.NextRetryAt = retry ? now + retryPolicy.GetDelay(job.AttemptCount) : null;
-            if (attempt is not null) { attempt.CompletedAt = now; attempt.Result = job.Status.ToString(); attempt.SanitizedErrorMessage = job.LastError; }
+            job.NextRetryAt = retry ? recoveredAt + retryPolicy.GetDelay(job.AttemptCount) : null;
+            job.ClaimToken = null; job.LeaseExpiresAt = null;
+            if (attempt is not null) { attempt.CompletedAt = recoveredAt; attempt.Result = job.Status.ToString(); attempt.SanitizedErrorMessage = job.LastError; }
             try { await db.SaveChangesAsync(ct); await transaction.CommitAsync(ct); }
             catch (DbUpdateConcurrencyException) { await transaction.RollbackAsync(ct); db.ChangeTracker.Clear(); }
         }

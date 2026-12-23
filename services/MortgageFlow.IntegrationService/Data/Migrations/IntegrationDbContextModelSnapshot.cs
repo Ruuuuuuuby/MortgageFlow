@@ -113,6 +113,9 @@ namespace MortgageFlow.IntegrationService.Data.Migrations
                     b.Property<int>("AttemptCount")
                         .HasColumnType("int");
 
+                    b.Property<Guid?>("ClaimToken")
+                        .HasColumnType("uniqueidentifier");
+
                     b.Property<DateTime?>("CompletedAt")
                         .HasColumnType("datetime2");
 
@@ -132,6 +135,9 @@ namespace MortgageFlow.IntegrationService.Data.Migrations
                     b.Property<string>("LastError")
                         .HasMaxLength(500)
                         .HasColumnType("nvarchar(500)");
+
+                    b.Property<DateTime?>("LeaseExpiresAt")
+                        .HasColumnType("datetime2");
 
                     b.Property<int>("LoanId")
                         .HasColumnType("int");
@@ -174,6 +180,8 @@ namespace MortgageFlow.IntegrationService.Data.Migrations
                     b.HasIndex("LoanId", "AggregateVersion");
 
                     b.HasIndex("LoanId", "CreatedAt");
+
+                    b.HasIndex("Status", "LeaseExpiresAt");
 
                     b.HasIndex("Status", "NextRetryAt", "CreatedAt");
 

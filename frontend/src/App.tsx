@@ -52,9 +52,9 @@ function LoanDetail() {
 }
 const fmtPct = (v: number | null) => v == null ? 'Unavailable' : `${v.toFixed(1)}%`; const fmtMoney = (v: number | null) => v == null ? 'Unavailable' : money(v);
 function LoanIntegrationCard({ loanId }: { loanId: number }) {
-  const jobs = useQuery({ queryKey: ['loanJobs', loanId], queryFn: ({ signal }) => apiCalls.jobs({ page: 1, pageSize: 100 }, signal), refetchInterval: 5000 });
+  const jobs = useQuery({ queryKey: ['loanJobs', loanId], queryFn: ({ signal }) => apiCalls.jobs({ loanId, page: 1, pageSize: 20 }, signal), refetchInterval: 5000 });
   const mapping = useQuery({ queryKey: ['mapping', loanId], queryFn: ({ signal }) => apiCalls.mapping(loanId, signal), retry: false, refetchInterval: query => query.state.status === 'error' ? 5000 : false });
-  const latest = jobs.data?.items.find(x => x.loanId === loanId);
+  const latest = jobs.data?.items[0];
   return <Card><CardContent><Typography variant="h6">Integration status</Typography>{jobs.isLoading ? <LinearProgress /> : latest ? <Stack gap={1} mt={1}><StatusChip status={latest.status} /><Typography>Job #{latest.id} · {latest.operationType} · attempts {latest.attemptCount}/{latest.maxAttempts}</Typography>{latest.lastError && <Alert severity="warning">{latest.lastError}</Alert>}</Stack> : <Typography color="text.secondary">No integration job is available for this loan.</Typography>}<Divider sx={{ my: 1.5 }} /><Typography variant="subtitle1">External mapping</Typography>{mapping.isLoading ? <LinearProgress /> : mapping.data ? <><Typography>External ID: {mapping.data.externalLoanId}</Typography><Typography>Last synced version: {mapping.data.lastSyncedVersion ?? '—'}</Typography></> : <Typography color="text.secondary">No external mapping yet. Synchronize to request one.</Typography>}</CardContent></Card>;
 }
 

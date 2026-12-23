@@ -34,9 +34,10 @@ public sealed class IntegrationsController(IntegrationDbContext db, IntegrationJ
     }
 
     [HttpGet("jobs")]
-    public async Task<ActionResult<IntegrationJobListResponse>> ListJobs([FromQuery] string? status, [FromQuery] int page = 1, [FromQuery] int pageSize = 20, CancellationToken ct = default)
+    public async Task<ActionResult<IntegrationJobListResponse>> ListJobs([FromQuery] string? status, [FromQuery] int? loanId, [FromQuery] int page = 1, [FromQuery] int pageSize = 20, CancellationToken ct = default)
     {
         if (page < 1 || pageSize is < 1 or > 100) { ModelState.AddModelError("pagination", "Page must be positive and pageSize must be between 1 and 100."); return ValidationProblem(ModelState); }
+        if (loanId is <= 0) { ModelState.AddModelError("loanId", "LoanId must be positive."); return ValidationProblem(ModelState); }
         IntegrationJobStatus? filter = null;
         if (!string.IsNullOrWhiteSpace(status))
         {
@@ -45,6 +46,7 @@ public sealed class IntegrationsController(IntegrationDbContext db, IntegrationJ
         }
         IQueryable<IntegrationJob> query = db.IntegrationJobs.AsNoTracking();
         if (filter.HasValue) query = query.Where(x => x.Status == filter.Value);
+        if (loanId.HasValue) query = query.Where(x => x.LoanId == loanId.Value);
         var count = await query.CountAsync(ct);
         var items = await query.OrderByDescending(x => x.CreatedAt).ThenBy(x => x.Id).Skip((page - 1) * pageSize).Take(pageSize).ToListAsync(ct);
         return Ok(new IntegrationJobListResponse(items.Select(ToResponse).ToArray(), page, pageSize, count));

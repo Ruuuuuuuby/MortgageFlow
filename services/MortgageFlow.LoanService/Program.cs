@@ -33,7 +33,7 @@ builder.Services.AddEndpointsApiExplorer();
 builder.Services.AddSwaggerGen();
 builder.Services.AddProblemDetails();
 builder.Services.AddExceptionHandler<ProblemExceptionHandler>();
-builder.Services.AddHealthChecks().AddDbContextCheck<LoanDbContext>("database");
+builder.Services.AddHealthChecks().AddDbContextCheck<LoanDbContext>("database", tags: ["ready"]);
 
 var app = builder.Build();
 
@@ -52,8 +52,8 @@ if (app.Environment.IsDevelopment())
     app.UseSwaggerUI();
 }
 app.MapControllers();
-app.MapHealthChecks("/health");
-app.MapHealthChecks("/health/ready");
+app.MapHealthChecks("/health", new Microsoft.AspNetCore.Diagnostics.HealthChecks.HealthCheckOptions { Predicate = _ => false });
+app.MapHealthChecks("/health/ready", new Microsoft.AspNetCore.Diagnostics.HealthChecks.HealthCheckOptions { Predicate = check => check.Tags.Contains("ready") });
 app.MapGet("/api/info", () => new { Service = "MortgageFlow.LoanService", Version = "1.0.0", Status = "Running", Timestamp = DateTime.UtcNow });
 app.Run();
 
@@ -72,17 +72,40 @@ public sealed class ProblemExceptionHandler(ILogger<ProblemExceptionHandler> log
 {
     public async ValueTask<bool> TryHandleAsync(HttpContext httpContext, Exception exception, CancellationToken cancellationToken)
     {
-        if (exception is DbUpdateException)
+        if (exception is DbUpdateConcurrencyException)
         {
-            logger.LogWarning(exception, "Database constraint rejected a loan request.");
+            logger.LogInformation("Optimistic concurrency conflict.");
             httpContext.Response.StatusCode = StatusCodes.Status409Conflict;
-            await problemDetailsService.TryWriteAsync(new ProblemDetailsContext { HttpContext = httpContext, ProblemDetails = new ProblemDetails { Status = 409, Title = "Conflict", Detail = "The request conflicts with existing loan data or a database constraint." } });
+            await WriteProblem(httpContext, problemDetailsService, 409, "Concurrency conflict", "The record changed after it was read. Reload the latest record and retry your change.", cancellationToken);
+            return true;
+        }
+        if (exception is DbUpdateException updateException)
+        {
+            var sql = updateException.InnerException as Microsoft.Data.SqlClient.SqlException;
+            var status = sql?.Number is 2601 or 2627 or 547 ? StatusCodes.Status409Conflict : sql?.IsTransient == true ? StatusCodes.Status503ServiceUnavailable : StatusCodes.Status500InternalServerError;
+            logger.Log(status >= 500 ? LogLevel.Error : LogLevel.Warning, "Database write failed with SQL classification {SqlNumber} and HTTP status {StatusCode}.", sql?.Number, status);
+            httpContext.Response.StatusCode = status;
+            var title = status == 409 ? "Data conflict" : status == 503 ? "Database unavailable" : "Database operation failed";
+            var detail = status == 409 ? "The request conflicts with current data or a database constraint." : status == 503 ? "The database is temporarily unavailable." : "The database operation could not be completed.";
+            await WriteProblem(httpContext, problemDetailsService, status, title, detail, cancellationToken);
             return true;
         }
         logger.LogError(exception, "Unhandled request exception.");
         httpContext.Response.StatusCode = StatusCodes.Status500InternalServerError;
-        await problemDetailsService.TryWriteAsync(new ProblemDetailsContext { HttpContext = httpContext, ProblemDetails = new ProblemDetails { Status = 500, Title = "An unexpected error occurred." } });
+        await WriteProblem(httpContext, problemDetailsService, 500, "An unexpected error occurred.", null, cancellationToken);
         return true;
+    }
+
+    private static async Task WriteProblem(HttpContext context, IProblemDetailsService service, int status, string title, string? detail, CancellationToken cancellationToken)
+    {
+        var correlationId = context.Request.Headers["X-Correlation-ID"].ToString();
+        if (string.IsNullOrWhiteSpace(correlationId)) correlationId = context.TraceIdentifier;
+        context.Response.Headers["X-Correlation-ID"] = correlationId;
+        await service.TryWriteAsync(new ProblemDetailsContext
+        {
+            HttpContext = context,
+            ProblemDetails = new ProblemDetails { Status = status, Title = title, Detail = detail, Extensions = { ["correlationId"] = correlationId } }
+        });
     }
 }
 

@@ -8,7 +8,7 @@ export function mapApiError(error: unknown): AppApiError {
   if (error instanceof AxiosError) {
     const body = error.response?.data as { title?: string; detail?: string; errors?: Record<string, string[]> } | undefined;
     const status = error.response?.status;
-    const title = body?.title || ({ 400: 'Check the submitted values', 404: 'Record not found', 409: 'Record changed', 429: 'Too many requests', 503: 'Service unavailable' }[status ?? 0] || (error.response ? `Request failed (${status})` : 'Network request failed'));
+    const title = body?.title || ({ 400: 'Check the submitted values', 404: 'Record not found', 409: 'Record changed', 429: 'Too many requests', 502: 'Downstream service unavailable', 503: 'Service unavailable' }[status ?? 0] || (error.response ? `Request failed (${status})` : 'Network request failed'));
     return { status, title, detail: body?.detail || error.message, correlationId: error.response?.headers['x-correlation-id'], fields: body?.errors };
   }
   return { title: 'Unexpected error', detail: error instanceof Error ? error.message : 'Please try again.' };
@@ -27,7 +27,7 @@ export const apiCalls = {
   updateLoan: (id: number, value: unknown) => put<Loan>(`/loans/${id}`, value),
   deleteLoan: (id: number) => remove(`/loans/${id}`),
   validateLoan: (id: number, value: ValidationInput, signal?: AbortSignal) => post<ValidationResult>(`/loans/${id}/validate`, value, undefined, signal),
-  jobs: (params: { status?: string; page: number; pageSize: number }, signal?: AbortSignal) => get<PageResult<IntegrationJob>>('/integrations/jobs', params, signal),
+  jobs: (params: { status?: string; loanId?: number; page: number; pageSize: number }, signal?: AbortSignal) => get<PageResult<IntegrationJob>>('/integrations/jobs', params, signal),
   job: (id: number, signal?: AbortSignal) => get<IntegrationJob>(`/integrations/jobs/${id}`, undefined, signal),
   attempts: (id: number, signal?: AbortSignal) => get<Attempt[]>(`/integrations/jobs/${id}/attempts`, undefined, signal),
   retryJob: (id: number) => post<IntegrationJob>(`/integrations/jobs/${id}/retry`),

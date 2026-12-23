@@ -20,6 +20,8 @@ public sealed class IntegrationJob
     public byte[] RowVersion { get; set; } = [];
     public string CorrelationId { get; set; } = string.Empty;
     public long? AggregateVersion { get; set; }
+    public Guid? ClaimToken { get; set; }
+    public DateTime? LeaseExpiresAt { get; set; }
     public ICollection<IntegrationAttempt> Attempts { get; set; } = new List<IntegrationAttempt>();
 }
 

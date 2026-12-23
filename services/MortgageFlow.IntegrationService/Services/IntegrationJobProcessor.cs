@@ -39,8 +39,16 @@ public sealed class IntegrationJobProcessor(IntegrationJobStore store, ILoanServ
             }
             else
             {
-                await encompass.GetLoanAsync(mapping.ExternalLoanId, job.CorrelationId, cancellationToken);
-                external = await encompass.UpdateLoanAsync(mapping.ExternalLoanId, externalRequest, job.CorrelationId, cancellationToken);
+                try
+                {
+                    await encompass.GetLoanAsync(mapping.ExternalLoanId, job.CorrelationId, cancellationToken);
+                    external = await encompass.UpdateLoanAsync(mapping.ExternalLoanId, externalRequest, job.CorrelationId, cancellationToken);
+                }
+                catch (IntegrationFailureException ex) when (ex.StatusCode == 404)
+                {
+                    // Safe repair for mappings whose prior in-memory mock record vanished. Keep the stable create key and replace only this loan's mapping.
+                    external = await encompass.CreateLoanAsync(externalRequest, $"mortgageflow-loan-{job.LoanId}", job.CorrelationId, cancellationToken);
+                }
                 await store.SaveMappingAsync(job.LoanId, external.ExternalLoanId, version, cancellationToken);
             }
             await store.CompleteAsync(job, external.ResponseStatusCode, cancellationToken);
